@@ -1,0 +1,211 @@
+{
+  "name": "Auto Grading System - Student Result Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "sheetId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "options": {
+          "headerRow": 1,
+          "firstDataRow": 2
+        }
+      },
+      "id": "node-1-google-sheets-trigger",
+      "name": "Google Sheets - Read Students",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// ============================================\n// AUTO GRADING SYSTEM - Calculation Logic\n// Marks System:\n//   Assignment = 10\n//   Quiz       = 20\n//   Mid        = 20\n//   Final      = 50\n//   Total      = 100\n// ============================================\n\nconst MAX_ASSIGNMENT = 10;\nconst MAX_QUIZ       = 20;\nconst MAX_MID        = 20;\nconst MAX_FINAL      = 50;\nconst MAX_TOTAL      = 100;\n\nconst results = [];\n\nfor (const item of $input.all()) {\n  const data = item.json;\n\n  // Extract marks (parse as numbers, default to 0 if missing)\n  const name           = data['Name']             || 'Unknown Student';\n  const email          = data['Email']            || '';\n  const assignmentMark = parseFloat(data['Assignment Marks']) || 0;\n  const quizMark       = parseFloat(data['Quiz Marks'])       || 0;\n  const midMark        = parseFloat(data['Mid Marks'])        || 0;\n  const finalMark      = parseFloat(data['Final Marks'])      || 0;\n\n  // ── Calculations ──────────────────────────────────\n  const totalMarks = assignmentMark + quizMark + midMark + finalMark;\n  const percentage = parseFloat(((totalMarks / MAX_TOTAL) * 100).toFixed(2));\n\n  // ── Grade Assignment ──────────────────────────────\n  let grade;\n  let gradeLabel;\n  if      (percentage >= 80) { grade = 'A'; gradeLabel = 'Excellent';     }\n  else if (percentage >= 70) { grade = 'B'; gradeLabel = 'Good';          }\n  else if (percentage >= 60) { grade = 'C'; gradeLabel = 'Average';       }\n  else if (percentage >= 50) { grade = 'D'; gradeLabel = 'Below Average'; }\n  else                       { grade = 'F'; gradeLabel = 'Fail';          }\n\n  // ── AI Feedback Logic ─────────────────────────────\n  let aiFeedback;\n  if (percentage >= 80) {\n    aiFeedback = `Outstanding performance, ${name}! You've demonstrated excellent mastery of the course material. Keep up this exceptional standard.`;\n  } else if (percentage >= 70) {\n    aiFeedback = `Good work, ${name}! You have a solid understanding of the course. Focus on weak areas to push into the A range next time.`;\n  } else if (percentage >= 60) {\n    aiFeedback = `You've passed, ${name}, but there's room for improvement. Review your assignments and quiz feedback to strengthen your foundation.`;\n  } else if (percentage >= 50) {\n    aiFeedback = `You passed with a D, ${name}. This is concerning — please seek help from your instructor and dedicate more time to studying.`;\n  } else {\n    aiFeedback = `Unfortunately you did not pass, ${name}. Don't give up! Please meet with your instructor, review all materials, and try again. You can do it!`;\n  }\n\n  // ── Row identifier ────────────────────────────────\n  const rowNumber = data['row_number'] || data['__rowIndex'] || null;\n\n  results.push({\n    json: {\n      Name:               name,\n      Email:              email,\n      'Assignment Marks': assignmentMark,\n      'Quiz Marks':       quizMark,\n      'Mid Marks':        midMark,\n      'Final Marks':      finalMark,\n      'Total Marks':      totalMarks,\n      Percentage:         percentage,\n      Grade:              grade,\n      'Grade Label':      gradeLabel,\n      'AI Feedback':      aiFeedback,\n      row_number:         rowNumber\n    }\n  });\n}\n\nreturn results;\n"
+      },
+      "id": "node-2-calculate-grades",
+      "name": "Calculate Grades & Feedback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Total Marks": "={{ $json['Total Marks'] }}",
+            "Percentage": "={{ $json['Percentage'] }}",
+            "Grade": "={{ $json['Grade'] }}",
+            "Grade Label": "={{ $json['Grade Label'] }}",
+            "AI Feedback": "={{ $json['AI Feedback'] }}"
+          },
+          "matchingColumns": ["Name"]
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED",
+          "locationDefine": "specifyRangeA1",
+          "rangeA1": "A:K"
+        }
+      },
+      "id": "node-3-update-sheets",
+      "name": "Google Sheets - Write Results",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [760, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json['Email'] }}",
+        "subject": "={{ '📊 Your Results - ' + $json['Name'] + ' | Grade: ' + $json['Grade'] }}",
+        "emailType": "html",
+        "message": "=<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <style>\n    body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; margin: 0; padding: 20px; }\n    .container { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }\n    .header { background: linear-gradient(135deg, #1a237e, #283593); color: white; padding: 30px; text-align: center; }\n    .header h1 { margin: 0; font-size: 26px; letter-spacing: 1px; }\n    .header p { margin: 8px 0 0; opacity: 0.85; font-size: 14px; }\n    .grade-badge { display: inline-block; background: white; color: #1a237e; font-size: 48px; font-weight: 900; width: 90px; height: 90px; line-height: 90px; border-radius: 50%; margin: 20px auto; text-align: center; }\n    .body { padding: 30px; }\n    .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 24px 0; }\n    .stat-card { background: #f0f4ff; border-radius: 10px; padding: 16px; text-align: center; border-left: 4px solid #3949ab; }\n    .stat-card .label { font-size: 12px; color: #666; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }\n    .stat-card .value { font-size: 24px; font-weight: 700; color: #1a237e; }\n    .feedback-box { background: #e8f5e9; border-left: 4px solid #43a047; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }\n    .feedback-box .title { font-weight: 700; color: #2e7d32; margin-bottom: 6px; font-size: 14px; }\n    .feedback-box p { margin: 0; color: #1b5e20; font-size: 14px; line-height: 1.6; }\n    .marks-table { width: 100%; border-collapse: collapse; margin: 20px 0; }\n    .marks-table th { background: #3949ab; color: white; padding: 10px 14px; text-align: left; font-size: 13px; }\n    .marks-table td { padding: 10px 14px; border-bottom: 1px solid #e8eaf6; font-size: 13px; }\n    .marks-table tr:last-child td { border-bottom: none; font-weight: 700; background: #e8eaf6; }\n    .footer { background: #f0f4ff; padding: 20px; text-align: center; font-size: 12px; color: #888; }\n  </style>\n</head>\n<body>\n  <div class=\"container\">\n    <div class=\"header\">\n      <h1>🎓 Academic Result Card</h1>\n      <p>Auto Grading System — Official Result</p>\n      <div class=\"grade-badge\">{{ $json['Grade'] }}</div>\n      <p style=\"font-size:18px; font-weight:600;\">{{ $json['Grade Label'] }}</p>\n    </div>\n    <div class=\"body\">\n      <p style=\"font-size:16px;\">Dear <strong>{{ $json['Name'] }}</strong>,</p>\n      <p style=\"color:#555;\">Your academic results have been processed. Here is your detailed performance summary:</p>\n\n      <div class=\"stats-grid\">\n        <div class=\"stat-card\">\n          <div class=\"label\">Total Marks</div>\n          <div class=\"value\">{{ $json['Total Marks'] }}<span style=\"font-size:14px; color:#888;\">/100</span></div>\n        </div>\n        <div class=\"stat-card\">\n          <div class=\"label\">Percentage</div>\n          <div class=\"value\">{{ $json['Percentage'] }}<span style=\"font-size:14px; color:#888;\">%</span></div>\n        </div>\n      </div>\n\n      <table class=\"marks-table\">\n        <thead>\n          <tr><th>Component</th><th>Marks Obtained</th><th>Out Of</th></tr>\n        </thead>\n        <tbody>\n          <tr><td>📝 Assignment</td><td>{{ $json['Assignment Marks'] }}</td><td>10</td></tr>\n          <tr><td>🧪 Quiz</td><td>{{ $json['Quiz Marks'] }}</td><td>20</td></tr>\n          <tr><td>📚 Mid Exam</td><td>{{ $json['Mid Marks'] }}</td><td>20</td></tr>\n          <tr><td>🏆 Final Exam</td><td>{{ $json['Final Marks'] }}</td><td>50</td></tr>\n          <tr><td>Total</td><td>{{ $json['Total Marks'] }}</td><td>100</td></tr>\n        </tbody>\n      </table>\n\n      <div class=\"feedback-box\">\n        <div class=\"title\">🤖 AI Performance Feedback</div>\n        <p>{{ $json['AI Feedback'] }}</p>\n      </div>\n    </div>\n    <div class=\"footer\">\n      <p>This is an automated result generated by the Auto Grading System.</p>\n      <p>Please contact your instructor if you have any questions.</p>\n    </div>\n  </div>\n</body>\n</html>",
+        "options": {
+          "allowUnauthorizedCerts": false,
+          "appendAttribution": false
+        }
+      },
+      "id": "node-4-send-email",
+      "name": "Send Result Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1020, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "email-check",
+              "leftValue": "={{ $json['Email'] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-5-if-email",
+      "name": "Has Valid Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 160]
+    }
+  ],
+  "connections": {
+    "Google Sheets - Read Students": {
+      "main": [
+        [
+          {
+            "node": "Calculate Grades & Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Grades & Feedback": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Write Results",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Valid Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Valid Email?": {
+      "main": [
+        [
+          {
+            "node": "Send Result Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2026-04-21T00:00:00.000Z",
+      "updatedAt": "2026-04-21T00:00:00.000Z",
+      "id": "tag-grading",
+      "name": "Education"
+    },
+    {
+      "createdAt": "2026-04-21T00:00:00.000Z",
+      "updatedAt": "2026-04-21T00:00:00.000Z",
+      "id": "tag-automation",
+      "name": "Automation"
+    }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-21T00:00:00.000Z",
+  "versionId": "2"
+}
